@@ -20,9 +20,11 @@ from central_server_app_contract.contract.data_paths import (
     override_path,
 )
 from central_server_app_contract.contract.health import create_health_blueprint
+from central_server_app_contract.contract.metadata import normalize_descriptions
 
 __all__ = [
     "create_health_blueprint",
+    "normalize_descriptions",
     "build_parser",
     "handle_preboot_flags",
     "apply_contract_env",

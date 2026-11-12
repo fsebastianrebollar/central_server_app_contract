@@ -18,6 +18,10 @@ from typing import Callable
 
 from flask import Blueprint, jsonify, request, send_file
 
+from central_server_app_contract.contract.metadata import (
+    normalize_descriptions,
+)
+
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +47,12 @@ def create_health_blueprint(
 
     Parameters mirror the contract v1.3 `/version` payload plus the
     callbacks each app implements differently:
+
+    - `app_descriptions` (v1.6, optional) is the `{language tag: text}`
+      map published as `descriptions`. Omit it and the payload is
+      byte-for-byte what it was before — the key is absent, not empty.
+      Whatever is passed here must also go to `handle_preboot_flags`
+      as `descriptions`, or `--info` and `/version` disagree.
 
     - `db_probe()` must return `"ok" | "error" | "n/a"` without raising.
       It's called from `/health` on every request, so it must be fast
@@ -76,15 +86,14 @@ def create_health_blueprint(
     @bp.get("/version")
     def version_info():
         payload = {
-                "app": app_name,
-                "version": get_version(),
-                "built": get_build_date(),
-                "contract": contract_version,
-                "display_name": app_display_name,
-                "description": app_description,
-            }
+            "app": app_name,
+            "version": get_version(),
+            "built": get_build_date(),
+            "contract": contract_version,
+            "display_name": app_display_name,
+            "description": app_description,
+        }
         if app_descriptions is not None:
-            from .metadata import normalize_descriptions
             payload["descriptions"] = normalize_descriptions(app_descriptions)
         return jsonify(payload)
 

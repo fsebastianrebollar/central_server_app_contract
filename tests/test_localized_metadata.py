@@ -7,6 +7,15 @@ from central_server_app_contract.contract.health import create_health_blueprint
 from central_server_app_contract.contract.metadata import normalize_descriptions
 
 
+def test_normalize_descriptions_is_public_contract_surface():
+    """The Central must normalize exactly like the apps do, so it imports
+    the same helper from `contract` instead of reimplementing the rules."""
+    from central_server_app_contract import contract
+
+    assert "normalize_descriptions" in contract.__all__
+    assert contract.normalize_descriptions is normalize_descriptions
+
+
 def test_normalize_ignores_malformed_metadata():
     assert normalize_descriptions(None) == {}
     assert normalize_descriptions(["es"]) == {}

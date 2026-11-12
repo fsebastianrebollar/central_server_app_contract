@@ -10,7 +10,7 @@ before touching code.
 `central_server_app_contract` is **the CONTER supervisor contract**:
 the protocol between `conter_central_server` (portal + process
 supervisor running on plant servers) and every app it manages. It is
-deliberately small — 16 source files — and everything in it is
+deliberately small — 17 source files — and everything in it is
 CONTER-specific by design.
 
 It used to be a full Flask chassis (auth UI, design system, settings,
@@ -24,7 +24,7 @@ belongs in `control_foundation`.
 **GitHub**: https://github.com/fsebastianrebollar/central_server_app_contract
 **Python package name**: `central-server-app-contract`
 **Import root**: `central_server_app_contract`
-**Version**: `0.5.0` · contract version: **1.5**
+**Version**: `0.6.0` · contract version: **1.6**
 
 The name was `central-server-app-foundation` up to v0.2.0; v0.3.0 renamed
 it (repo, distribution and import root) to match what the package
@@ -58,13 +58,22 @@ controlcore            actor runtime (FWObject/ObjectManager)
 - `contract/health.py` — factory for the four contract endpoints:
   `GET /health` (`{status, version, uptime_seconds, db}`), `GET
   /version` (`{app, version, built, contract, display_name,
-  description}`), `GET /icon`, `POST /shutdown` (Bearer
+  description}`, plus `descriptions` when `app_descriptions=` is
+  passed), `GET /icon`, `POST /shutdown` (Bearer
   `CONTER_SHUTDOWN_TOKEN`, `os._exit(0)` after 200 ms). No token set →
   `/shutdown` is 404 and the supervisor falls back to SIGTERM.
 - `contract/cli.py` — `build_parser` (the 12 contract flags),
   `handle_preboot_flags` (`--version`/`--info` print and exit without
-  booting Flask), `apply_contract_env` (propagates flags to `CONTER_*`
+  booting Flask; `descriptions=` adds the same optional map as
+  `/version`), `apply_contract_env` (propagates flags to `CONTER_*`
   env vars), `normalize_prefix`.
+- `contract/metadata.py` — `normalize_descriptions`: the optional
+  `{language tag: text}` map added in contract 1.6, published by both
+  `--info` and `/version`. Additive — an app that passes nothing gets
+  the pre-1.6 payloads byte for byte. Tags are lowercased with `_`
+  folded to `-`; malformed entries are dropped rather than raising,
+  because this metadata must never break service registration.
+  Exported from `contract` so the Central normalizes identically.
 - `contract/data_paths.py` — `get_data_dir()` / `override_path()`
   honoring `CONTER_DATA_DIR`.
 - `version.py` — `resolve_version` (PyInstaller `version.txt` →

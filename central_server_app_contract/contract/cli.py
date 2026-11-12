@@ -6,6 +6,9 @@ Every Conter app exposes the same contract flags to `conter_central_server`:
     --shutdown-token --prefix --info --version
     --auth-url --auth-key --sso-secret          (v1.4)
 
+`--info` also carries the optional `descriptions` map since v1.6; see
+`handle_preboot_flags`.
+
 This module ships the parser and the env-var propagation so each app's
 `run.py` only adds its own app-specific flags (e.g. `--desktop` for
 apps that ship a pywebview window) and hands control back.
@@ -41,6 +44,12 @@ import json
 import os
 import sys
 from typing import Callable
+
+# Importable before boot on purpose: `metadata` pulls in nothing but
+# `re`, so `--info` stays as cheap as the contract promises.
+from central_server_app_contract.contract.metadata import (
+    normalize_descriptions,
+)
 
 
 VALID_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
@@ -195,6 +204,11 @@ def handle_preboot_flags(
     supervisor calls them during service-registration to discover
     metadata cheaply. We exit straight after printing so the caller
     doesn't even reach `from app import create_app`.
+
+    `descriptions` (v1.6, optional) is the `{language tag: text}` map
+    published as `descriptions`; omitted, the payload is byte-for-byte
+    what it was before. Pass the same map to `create_health_blueprint`
+    as `app_descriptions`, or `--info` and `/version` disagree.
     """
     if getattr(args, "version", False):
         print(get_version())
@@ -209,7 +223,6 @@ def handle_preboot_flags(
             "version": get_version(),
         }
         if descriptions is not None:
-            from .metadata import normalize_descriptions
             payload["descriptions"] = normalize_descriptions(descriptions)
         print(json.dumps(payload))
         sys.exit(0)

@@ -30,6 +30,7 @@ apps consume both packages, each for what it owns.
 | Module | What it is |
 |---|---|
 | `contract.health` | Blueprint factory for the four contract endpoints: `GET /health`, `GET /version`, `GET /icon`, `POST /shutdown` (bearer token). |
+| `contract.metadata` | `normalize_descriptions()`: the optional `{language tag: text}` map `--info` and `/version` both publish (contract v1.6). |
 | `contract.cli` | argparse scaffold for the 12 contract flags (`--headless`, `--port`, `--data-dir`, `--prefix`, `--info`, `--auth-url`, …) + preboot handling + `CONTER_*` env propagation. |
 | `contract.data_paths` | `CONTER_DATA_DIR` resolver. |
 | `version` | Bundled `version.txt` (PyInstaller) + pyproject reader + uptime helper. |
@@ -149,11 +150,46 @@ Four decisions baked into `CentralLicenseGate`:
    **once**; that is where the app wires its ordered shutdown. The gate
    never kills a process itself.
 
-## Contract summary (v1.5)
+## Localized descriptions (v1.6)
+
+The contract's `description` is one language-independent string, and the
+supervisor has no idea which locale the operator is reading in. Since
+v1.6 an app may publish a `{language tag: text}` map next to it:
+
+```python
+APP_DESCRIPTIONS = {"en": "Files", "es": "Ficheros"}
+
+handle_preboot_flags(args, ..., descriptions=APP_DESCRIPTIONS)
+create_health_blueprint(..., app_descriptions=APP_DESCRIPTIONS)
+```
+
+Both doors then carry the same `descriptions` key — `--info` on stdout
+and `GET /version` over HTTP — which matters because the supervisor
+compares what it discovered cheaply at registration with what the
+running process reports. Pass the map to one and not the other and the
+two disagree.
+
+Four things to know:
+
+- **Additive.** Omit the argument and both payloads are byte-for-byte
+  what they were before: the key is absent, not empty. No consumer
+  needs to change.
+- **`description` stays.** It remains the fallback for a locale that
+  isn't in the map; `descriptions` never replaces it.
+- **Tags are normalized**, lowercased with `_` folded to `-` (`es_ES` →
+  `es-es`), so apps can hand over whatever their i18n layer calls a
+  locale. `contract.normalize_descriptions` is exported so the Central
+  normalizes the same way before matching.
+- **Malformed entries vanish**, they don't raise — a hand-edited app
+  constant with one bad line must not break service registration. Text
+  is plain content: escape it yourself when rendering HTML.
+
+## Contract summary (v1.6)
 
 - **Endpoints**: `GET /health` → `{status, version, uptime_seconds, db}`;
   `GET /version` → `{app, version, built, contract, display_name,
-  description}`; `GET /icon` → PNG; `POST /shutdown` (Bearer
+  description}` plus `descriptions` when the app publishes one (v1.6);
+  `GET /icon` → PNG; `POST /shutdown` (Bearer
   `CONTER_SHUTDOWN_TOKEN`) → clean exit.
 - **Preboot**: `--version` and `--info` print and exit without booting
   Flask or touching the DB.
@@ -190,14 +226,3 @@ Four decisions baked into `CentralLicenseGate`:
 pip install -e ".[test]"
 pytest
 ```
-
-
-### Optional localized descriptions
-
-`handle_preboot_flags(..., descriptions={"en": "Files", "es": "Ficheros"})`
-and `create_health_blueprint(..., app_descriptions={...})` publish the same
-optional `descriptions` map in `--info` and `/version`. Keep the original
-`description` string as a language-independent fallback. Existing callers
-can omit these arguments and retain their original payloads. Language tags
-are normalized (`es_ES` to `es-es`); malformed entries are ignored. Text is
-plain content and consumers must escape it when rendering HTML.
