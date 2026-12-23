@@ -196,8 +196,9 @@ operator with a dozen tabs open knows which plant each one belongs to.
   unknown flag, while it ignores an unknown variable. A renamed site
   reaches a subapp on its next start.
 - **Rendering**, identical everywhere and always uppercase: after the app
-  name in the header (thin rule, accent colour `--neon-text`), centred
-  under the brand on the login, and in front of the tab title
+  name in the header (thin rule, flat accent colour `--neon-text`, no
+  glow), under the app name on the login, left-aligned beside a larger
+  logo, and in front of the tab title
   (`PAMPLONA · Conter Stats`, in front because browsers truncate tabs from
   the right). Empty → nothing rendered.
 

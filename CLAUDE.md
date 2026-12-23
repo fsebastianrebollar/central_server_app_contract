@@ -24,7 +24,7 @@ belongs in `control_foundation`.
 **GitHub**: https://github.com/fsebastianrebollar/central_server_app_contract
 **Python package name**: `central-server-app-contract`
 **Import root**: `central_server_app_contract`
-**Version**: `0.7.0` · contract version: **1.7**
+**Version**: `0.7.1` · contract version: **1.7**
 
 The name was `central-server-app-foundation` up to v0.2.0; v0.3.0 renamed
 it (repo, distribution and import root) to match what the package

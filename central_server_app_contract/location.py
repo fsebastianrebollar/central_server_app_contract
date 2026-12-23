@@ -14,7 +14,9 @@ Rendering (the standard, identical in the five apps):
 
 - **Header**: after the app name, separated by a thin rule, in the accent
   colour (``--neon-text``), with the header's own uppercase typography.
-- **Login**: centred under the brand, accent colour, widely spaced.
+- **Login**: a larger logo with the app name and, under it, the location
+  in the accent colour, both left-aligned against the logo.
+- Flat colour, no glow.
 - **Tab title**: ``PAMPLONA · <title>``. In front and not behind: a browser
   with many tabs truncates them from the right, which is exactly when the
   name is needed.
@@ -100,7 +102,6 @@ _HEAD = """\
     padding-left: 12px;
     border-left: 1px solid var(--border);
     color: var(--neon-text, var(--neon));
-    text-shadow: 0 0 10px var(--neon-glow, transparent);
     font-size: 13px;
     font-weight: 700;
     letter-spacing: 1.2px;
@@ -108,16 +109,33 @@ _HEAD = """\
     text-transform: uppercase;
     white-space: nowrap;
 }
-.login-header { flex-wrap: wrap; }
+.login-header {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: center;
+    align-items: center;
+    column-gap: 14px;
+    row-gap: 2px;
+}
+.login-header .app-header-logo {
+    grid-row: 1 / span 2;
+    width: 52px;
+    height: 52px;
+    border-radius: 8px;
+    font-size: 20px;
+}
+.login-header .login-title {
+    grid-column: 2;
+    align-self: end;
+}
 .login-header::after {
     content: var(--conter-location);
-    flex-basis: 100%;
-    text-align: center;
+    grid-column: 2;
+    align-self: start;
     color: var(--neon-text, var(--neon));
-    text-shadow: 0 0 10px var(--neon-glow, transparent);
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 700;
-    letter-spacing: 4px;
+    letter-spacing: 2px;
     text-transform: uppercase;
 }
 </style>
