@@ -9,6 +9,9 @@ that only makes sense inside a CONTER plant:
 - contract.health     — /health /version /icon /shutdown blueprint factory
 - contract.cli        — argparse helpers for --headless/--prefix/--info/…
 - contract.data_paths — CONTER_DATA_DIR resolver
+- location            — the plant's location name (contract 1.7):
+                        CONTER_LOCATION + the shared header/login/tab
+                        rendering
 - version             — bundled-version-file + pyproject reader + uptime
 - auth                — RemoteUserStore against the Central's
                         /api/auth/v1 + remote_user_store_from_env
@@ -23,4 +26,4 @@ The last full-chassis release is tagged ``v0.1.0``; apps that have not
 yet migrated to ``control_foundation`` must pin that tag.
 """
 
-__version__ = "0.5.0"
+__version__ = "0.7.0"

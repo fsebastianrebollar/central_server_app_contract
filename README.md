@@ -32,6 +32,7 @@ apps consume both packages, each for what it owns.
 | `contract.health` | Blueprint factory for the four contract endpoints: `GET /health`, `GET /version`, `GET /icon`, `POST /shutdown` (bearer token). |
 | `contract.metadata` | `normalize_descriptions()`: the optional `{language tag: text}` map `--info` and `/version` both publish (contract v1.6). |
 | `contract.cli` | argparse scaffold for the 12 contract flags (`--headless`, `--port`, `--data-dir`, `--prefix`, `--info`, `--auth-url`, …) + preboot handling + `CONTER_*` env propagation. |
+| `location` | The plant's location name (contract v1.7): `CONTER_LOCATION` from the Central, and the shared header/login/tab-title rendering (`install_location`). |
 | `contract.data_paths` | `CONTER_DATA_DIR` resolver. |
 | `version` | Bundled `version.txt` (PyInstaller) + pyproject reader + uptime helper. |
 | `auth` | `RemoteUserStore` against the Central's `/api/auth/v1` (contract v1.4), `remote_user_store_from_env()`, and the role taxonomy (`VALID_ROLES`, `can_publish`). |
@@ -184,7 +185,42 @@ Four things to know:
   constant with one bad line must not break service registration. Text
   is plain content: escape it yourself when rendering HTML.
 
-## Contract summary (v1.6)
+## Location name (v1.7)
+
+The Central owns one setting, the name of the site it is installed in
+(`Pamplona`), and every managed app shows it **the same way**, so an
+operator with a dozen tabs open knows which plant each one belongs to.
+
+- **Transport**: the `CONTER_LOCATION` env var, set by the Central when it
+  spawns the app. Not a flag: an app built before 1.7 would die on an
+  unknown flag, while it ignores an unknown variable. A renamed site
+  reaches a subapp on its next start.
+- **Rendering**, identical everywhere and always uppercase: after the app
+  name in the header (thin rule, accent colour `--neon-text`), centred
+  under the brand on the login, and in front of the tab title
+  (`PAMPLONA · Conter Stats`, in front because browsers truncate tabs from
+  the right). Empty → nothing rendered.
+
+Wiring, three lines:
+
+```python
+from central_server_app_contract.location import install_location, LOGIN_TEMPLATE
+
+install_location(app)                                   # after create_control_app
+create_control_app(..., auth_options=dict(login_template=LOGIN_TEMPLATE, ...))
+```
+
+```jinja
+{# the app's base.html, which status/settings/user base templates must point to #}
+{% block app_styles %}...{% include "conter_contract/location_head.html" %}{% endblock %}
+```
+
+The templates are served from Python (`DictLoader`), not package data, so
+no `.spec` change is needed. `normalize_location` never raises and drops
+anything that is not a letter, a digit or one of ` -./()#+,_`;
+`is_valid_location` is the validator the Central puts on its setting.
+
+## Contract summary (v1.7)
 
 - **Endpoints**: `GET /health` → `{status, version, uptime_seconds, db}`;
   `GET /version` → `{app, version, built, contract, display_name,
@@ -195,7 +231,7 @@ Four things to know:
   Flask or touching the DB.
 - **Env**: `CONTER_DATA_DIR`, `CONTER_SHUTDOWN_TOKEN`,
   `CONTER_URL_PREFIX`, `CONTER_AUTH_URL`, `CONTER_AUTH_KEY`,
-  `CONTER_SSO_SECRET`, `LOG_LEVEL`.
+  `CONTER_SSO_SECRET`, `CONTER_LOCATION` (v1.7), `LOG_LEVEL`.
 - **Log level**: precedence is flag > `CONTER_LOG_LEVEL` > `LOG_LEVEL`,
   and the canonical tuple is exported as
   `contract.LOG_LEVEL_ENV_VARS` — pass it to the chassis instead of

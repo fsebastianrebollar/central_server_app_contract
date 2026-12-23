@@ -24,7 +24,7 @@ belongs in `control_foundation`.
 **GitHub**: https://github.com/fsebastianrebollar/central_server_app_contract
 **Python package name**: `central-server-app-contract`
 **Import root**: `central_server_app_contract`
-**Version**: `0.6.0` · contract version: **1.6**
+**Version**: `0.7.0` · contract version: **1.7**
 
 The name was `central-server-app-foundation` up to v0.2.0; v0.3.0 renamed
 it (repo, distribution and import root) to match what the package
@@ -74,6 +74,16 @@ controlcore            actor runtime (FWObject/ObjectManager)
   folded to `-`; malformed entries are dropped rather than raising,
   because this metadata must never break service registration.
   Exported from `contract` so the Central normalizes identically.
+- `location.py` — the plant's location name (contract 1.7):
+  `CONTER_LOCATION` env var (not a flag: a pre-1.7 app would die on an
+  unknown flag), `normalize_location` / `is_valid_location`, and
+  `install_location(app)`, which serves `location_head.html` and
+  `login.html` from a `DictLoader` (no package data → no `.spec`
+  change). The CSS hooks the chassis' `.app-header-brand` and
+  `.login-header` with pseudo-elements: control_foundation has no slot
+  for a site label. It is UI in the contract on purpose — it renders a
+  contract value, identically in every CONTER app — and if the chassis
+  grows that slot, this is where it switches.
 - `contract/data_paths.py` — `get_data_dir()` / `override_path()`
   honoring `CONTER_DATA_DIR`.
 - `version.py` — `resolve_version` (PyInstaller `version.txt` →
