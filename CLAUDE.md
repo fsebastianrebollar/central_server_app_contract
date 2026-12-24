@@ -24,7 +24,7 @@ belongs in `control_foundation`.
 **GitHub**: https://github.com/fsebastianrebollar/central_server_app_contract
 **Python package name**: `central-server-app-contract`
 **Import root**: `central_server_app_contract`
-**Version**: `0.8.0` · contract version: **1.8**
+**Version**: `0.9.0` · contract version: **1.8** (0.9.0 added `link` and relative SSO redirects behind the proxy; nothing changed between the Central and its subapps, so the contract number stayed)
 
 The name was `central-server-app-foundation` up to v0.2.0; v0.3.0 renamed
 it (repo, distribution and import root) to match what the package
@@ -112,7 +112,25 @@ controlcore            actor runtime (FWObject/ObjectManager)
   Central) and `install_sso_gate` (subapps: cookie is the source of
   truth, `/login` redirects to the Central, sliding expiry, logout via
   `<central>/sso/logout`). Relies on cookies ignoring the port: all
-  apps share the host.
+  apps share the host. **Behind the Central's proxy** (`request.script_root`
+  set) every redirect to the Central is **relative** — `../../sso/logout`
+  from `/services/<app>/logout` — and the "come back here" URL is the
+  prefixed path. An absolute URL built from the subapp's own view of the
+  request named `127.0.0.1:<its port>`, which the proxy then rewrote
+  under the prefix: logging out from a subapp landed on a 404 and signed
+  nobody out. A relative one means the same thing to the proxy, the
+  browser and a test client.
+- `link/` — station link: a station on the plant's network (a bench,
+  not a subapp) takes **all** its users from the Central and keeps
+  working on its last copy when the Central is unreachable.
+  `protocol.py` is the wire format both sides share (pairing code,
+  HMAC-signed requests and responses, ETag); `client.py` pairs, syncs
+  (`sync()` never raises: it reports), unlinks and runs the periodic
+  `LinkSync`; `blueprint.py` gives the station's own screen a JSON API
+  and `install_central_link` mounts it with the thread. The Central's
+  side is in the Central (`/api/link/v1`). The store it writes to is
+  the chassis' `UserStore` (`replace_users`, `set_managed`): see README,
+  *Station link*.
 - `license/client.py` — `LicenseClient`: fetches the signed `.lic`
   from the Central's `GET /api/license/v1/current` (Bearer service
   key); `LicenseUnavailable` when the Central doesn't answer.

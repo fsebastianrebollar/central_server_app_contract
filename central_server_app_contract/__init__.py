@@ -21,9 +21,12 @@ that only makes sense inside a CONTER plant:
 - license             — node licence: the Central serves the signed
                         ``.lic``, each subapp validates it itself
                         (CentralLicenseGate, LicenseClient)
+- link                — station link: a bench takes all its users from
+                        the Central and keeps working offline on the
+                        last signed copy
 
 The last full-chassis release is tagged ``v0.1.0``; apps that have not
 yet migrated to ``control_foundation`` must pin that tag.
 """
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"

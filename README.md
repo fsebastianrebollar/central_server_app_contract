@@ -38,6 +38,7 @@ apps consume both packages, each for what it owns.
 | `auth` | `RemoteUserStore` against the Central's `/api/auth/v1` (contract v1.4), `remote_user_store_from_env()`, and the role taxonomy (`VALID_ROLES`, `can_publish`). |
 | `sso` | The `conter_sso` signed cookie: `install_sso_central` (issuer, on the Central) and `install_sso_gate` (subapps), sliding expiry, global logout via `GET /sso/logout`. |
 | `license` | Node licence (v1.5): the Central serves the signed `.lic` over `/api/license/v1/current`; each subapp validates it itself with `CentralLicenseGate`. |
+| `link` | Station link: a bench pairs once with a code from the Central and from then on keeps a signed copy of the Central's users, synced periodically and used offline. |
 
 ## Wiring in a `control_foundation` app
 
@@ -249,6 +250,54 @@ install_sso_gate(app, ..., allow_guest=True)
 create_health_blueprint(..., guest_access=True)
 handle_preboot_flags(args, ..., guest_access=True)
 ```
+
+## Station link
+
+A **station** is a machine on the plant's network that is not a subapp —
+a test bench with its own login. Linking it hands its users over to the
+Central: from then on the bench has **exactly** the Central's accounts,
+`conter` included, and none of its own.
+
+```python
+from central_server_app_contract.link import install_central_link
+
+install_central_link(app, user_store, state_path=data_dir / "central_link.json")
+```
+
+`user_store` is the chassis' `UserStore` (control_foundation ≥ the
+version with `replace_users`). That gives the station:
+
+- `GET /api/central-link` — linked or not, to which Central, last sync and
+  its error. Admin only, like the three below.
+- `POST /api/central-link/pair` `{"url", "code", "name"}` — pairs with a
+  one-time code an admin of the Central generated (*Settings → Linked
+  stations*, valid 10 minutes) and syncs at once. 409 if already linked.
+- `POST /api/central-link/sync` — sync now.
+- `POST /api/central-link/unlink` — tells the Central (best effort), forgets
+  the key and gives the accounts back to the bench **as they are**.
+
+What happens on each sync:
+
+1. A `GET /api/link/v1/users` signed with the station's own key (HMAC over
+   method, path, time, a nonce and the `If-None-Match`). The Central
+   answers 304 when nothing changed, which is most of the time.
+2. A 200 is accepted only if its signature (over the same nonce, the
+   status, the ETag and the body) checks out, and its version matches its
+   body. Then `UserStore.replace_users` swaps **all** accounts in one
+   transaction: the ones not in the Central are deleted, `conter` takes the
+   Central's password, and the users page goes read-only.
+3. Anything else — no network, a 5xx, a bad signature, a clock more than
+   five minutes off (retried once with the Central's time) — changes
+   nothing. The bench keeps logging people in against the last copy, and
+   `LinkSync` retries after a minute, doubling up to the normal interval
+   (30 minutes by default).
+
+The copy carries **password hashes**, never passwords. The link runs over
+the Central's self-signed HTTPS without verifying it, like everything else
+on the plant's network; integrity comes from the per-station key, which
+only the two ends know. The key lives in `state_path` (mode 600): anyone
+who can read that file can read the users' hashes from the Central until
+the station is removed there.
 
 ## Contract summary (v1.8)
 
