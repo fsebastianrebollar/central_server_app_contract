@@ -339,3 +339,72 @@ def test_gate_guest_login_redirects_to_central(gate_app):
     resp = client.get("/login/guest", base_url="http://plant-server:5001")
     assert resp.status_code == 302
     assert resp.headers["Location"].startswith("http://plant-server:5000/login")
+
+
+# ---------------------------------------------------------------------------
+# Behind the Central's proxy: relative addresses
+# ---------------------------------------------------------------------------
+#
+# The Central serves a subapp at /services/<app>/ and its proxy prefixes
+# any redirect that is root-relative or points at loopback. A relative
+# one passes as it is and the browser resolves it against the page it is
+# on, which is the Central's origin. These tests resolve the Location the
+# way a browser would, from the address the browser saw.
+
+from urllib.parse import parse_qs, urljoin, urlsplit  # noqa: E402
+
+PREFIX = "/services/file-parser"
+SEEN = "https://planta.example:8443"
+
+
+def _behind(client, method, path, **kw):
+    """A request as the proxy makes it: prefix in SCRIPT_NAME, loopback host
+    — the case where the forwarded host did NOT reach the app."""
+    return client.open(path, method=method, base_url="http://127.0.0.1:6013",
+                       environ_overrides={"SCRIPT_NAME": PREFIX}, **kw)
+
+
+def _browser_lands(resp, path):
+    return urljoin(SEEN + PREFIX + path, resp.headers["Location"])
+
+
+def test_logout_behind_the_proxy_lands_on_the_central_sso_logout(gate_app):
+    client = gate_app.test_client()
+    client.set_cookie(SSO_COOKIE_NAME, _token())
+    resp = _behind(client, "POST", "/logout")
+    assert resp.status_code == 302
+    assert not resp.headers["Location"].startswith(("/", "http"))
+    assert _browser_lands(resp, "/logout") == SEEN + "/sso/logout"
+
+
+def test_from_a_deeper_page_it_climbs_all_the_way(gate_app):
+    gate_app.add_url_rule("/a/b/page", "page", lambda: "x")
+    client = gate_app.test_client()
+    resp = _behind(client, "GET", "/a/b/page")
+    assert urlsplit(_browser_lands(resp, "/a/b/page")).path == "/login"
+
+
+def test_anonymous_behind_the_proxy_goes_to_the_central_login(gate_app):
+    client = gate_app.test_client()
+    resp = _behind(client, "GET", "/data?x=1")
+    landed = urlsplit(_browser_lands(resp, "/data"))
+    assert (landed.scheme, landed.netloc, landed.path) == (
+        "https", "planta.example:8443", "/login")
+    # Back to the page, as a path: the Central's login follows a path.
+    assert parse_qs(landed.query)["next"] == [PREFIX + "/data?x=1"]
+
+
+def test_local_login_behind_the_proxy_returns_to_the_app_root(gate_app):
+    client = gate_app.test_client()
+    resp = _behind(client, "GET", "/login")
+    landed = urlsplit(_browser_lands(resp, "/login"))
+    assert landed.path == "/login"
+    assert parse_qs(landed.query)["next"] == [PREFIX + "/"]
+
+
+def test_direct_access_keeps_the_absolute_address(gate_app):
+    """Without the proxy there is no page of the Central's to be relative
+    to: the Central's scheme and port, the hostname the browser used."""
+    client = gate_app.test_client()
+    resp = client.get("/data", base_url="http://plant-server:5001")
+    assert resp.headers["Location"].startswith("http://plant-server:5000/login?")

@@ -183,22 +183,44 @@ def install_sso_gate(
     login_eps = frozenset(login_endpoints)
     central = urlsplit(central_url)
 
-    def _central_base() -> str:
-        # Behind the Central's reverse proxy the forwarded host/proto
-        # ARE the Central's browser-facing origin — use them directly.
-        fwd_host = request.headers.get("X-Forwarded-Host")
-        if fwd_host:
-            proto = request.headers.get("X-Forwarded-Proto", "http")
-            return f"{proto}://{fwd_host}"
-        # Direct access: same hostname the browser used, the Central's
-        # scheme and port from --auth-url.
+    def _to_central(path: str) -> str:
+        """Where the browser finds the Central's ``path`` from this request.
+
+        Behind the Central's proxy (a prefix: ``/services/<app>``) the
+        answer is a RELATIVE address, ``../../sso/logout``: the browser
+        resolves it against the page it is on, which already is the
+        Central's origin — whatever name, port and scheme the plant
+        reaches it by — and the proxy passes a relative redirect as it is.
+        Building an absolute one needs the forwarded host, and that once
+        did not reach every app: a server dropped it, the address came out
+        as this app's loopback one, the proxy prefixed it and the logout
+        landed on ``/services/<app>/sso/logout`` — a 404 with the SSO
+        cookie whole, so nobody was signed out.
+
+        Reached directly there is no prefix: same hostname the browser
+        used, the Central's scheme and port from ``--auth-url``.
+        """
+        if request.script_root:
+            seen = request.script_root + request.path
+            return "../" * max(seen.count("/") - 1, 0) + path.lstrip("/")
         host = request.host.split(":")[0]
         port = f":{central.port}" if central.port else ""
-        return f"{central.scheme}://{host}{port}"
+        return f"{central.scheme}://{host}{port}{path}"
+
+    def _here(root: bool = False) -> str:
+        """This request's address, for the Central to send the browser back.
+
+        Behind the proxy, as a path: the Central's own origin is the
+        browser's, and its login only follows a path or its own host."""
+        if request.script_root:
+            if root:
+                return request.script_root + "/"
+            return request.script_root + request.full_path.rstrip("?")
+        return request.url_root if root else request.url
 
     def _central_login_redirect(next_url: str):
         query = urlencode({"next": next_url})
-        return redirect(f"{_central_base()}/login?{query}")
+        return redirect(_to_central(f"/login?{query}"))
 
     @app.before_request
     def _sso_gate():
@@ -214,7 +236,7 @@ def install_sso_gate(
             # the cookie on this very response and undo the logout.
             session.clear()
             g._sso_identity = None
-            return redirect(f"{_central_base()}/sso/logout")
+            return redirect(_to_central("/sso/logout"))
 
         if identity is not None:
             if identity.get("is_guest") and not allow_guest:
@@ -237,10 +259,10 @@ def install_sso_gate(
         if endpoint in login_eps:
             # The app's own login page never renders in SSO mode —
             # credentials are only ever typed into the Central.
-            return _central_login_redirect(request.url_root)
+            return _central_login_redirect(_here(root=True))
         if _is_public(endpoint, public):
             return None
-        return _central_login_redirect(request.url)
+        return _central_login_redirect(_here())
 
     @app.after_request
     def _sso_refresh(response):
