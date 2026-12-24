@@ -42,6 +42,7 @@ def create_health_blueprint(
     db_probe: Callable[[], str],
     icon_path: Path | str | Callable[[], Path | str],
     app_descriptions: dict[str, str] | None = None,
+    guest_access: bool | None = None,
 ) -> Blueprint:
     """Build the supervisor-contract blueprint for this app.
 
@@ -53,6 +54,11 @@ def create_health_blueprint(
       byte-for-byte what it was before — the key is absent, not empty.
       Whatever is passed here must also go to `handle_preboot_flags`
       as `descriptions`, or `--info` and `/version` disagree.
+
+    - `guest_access` (v1.8, optional) says whether a guest of the Central
+      may open this app — the same value as `install_sso_gate(allow_guest=
+      ...)` and as `handle_preboot_flags(guest_access=...)`. Omitted, the
+      key is absent and the Central keeps guests out.
 
     - `db_probe()` must return `"ok" | "error" | "n/a"` without raising.
       It's called from `/health` on every request, so it must be fast
@@ -95,6 +101,8 @@ def create_health_blueprint(
         }
         if app_descriptions is not None:
             payload["descriptions"] = normalize_descriptions(app_descriptions)
+        if guest_access is not None:
+            payload["guest_access"] = bool(guest_access)
         return jsonify(payload)
 
     @bp.get("/icon")

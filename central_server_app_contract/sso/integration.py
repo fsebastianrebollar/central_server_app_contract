@@ -18,8 +18,9 @@ from central_server_app_contract.sso.token import (
     validate_token,
 )
 
-# Session keys owned by the SSO layer. `is_guest` is forced False on
-# hydration — guest sessions are app-local and never carried by SSO.
+# Session keys owned by the SSO layer. Since v1.8 a guest of the Central
+# travels too (`is_guest`), and a subapp decides whether it lets one in
+# (`install_sso_gate(allow_guest=...)`).
 _IDENTITY_KEYS = ("user_id", "role", "is_admin", "is_guest")
 
 
@@ -41,12 +42,12 @@ def _sync_session(identity: dict) -> None:
         session.get("user_id") != identity["username"]
         or session.get("role") != identity["role"]
         or bool(session.get("is_admin")) != identity["is_admin"]
-        or session.get("is_guest")
+        or bool(session.get("is_guest")) != identity.get("is_guest", False)
     ):
         session["user_id"] = identity["username"]
         session["role"] = identity["role"]
         session["is_admin"] = identity["is_admin"]
-        session["is_guest"] = False
+        session["is_guest"] = identity.get("is_guest", False)
 
 
 def _clear_identity() -> None:
@@ -60,6 +61,7 @@ def _set_cookie(response, secret: str, max_age: int) -> None:
         username=session["user_id"],
         role=session.get("role", "operator"),
         is_admin=bool(session.get("is_admin")),
+        is_guest=bool(session.get("is_guest")),
     )
     response.set_cookie(
         SSO_COOKIE_NAME,
@@ -119,9 +121,12 @@ def install_sso_central(
     @app.after_request
     def _sso_central_cookie(response):
         identity = getattr(g, "_sso_identity", None)
-        if session.get("user_id") and not session.get("is_guest"):
+        if session.get("user_id"):
             stale = identity is None or identity["age_seconds"] > refresh_after_seconds
-            if stale or identity["username"] != session["user_id"]:
+            changed = identity is not None and (
+                identity["username"] != session["user_id"]
+                or identity.get("is_guest", False) != bool(session.get("is_guest")))
+            if stale or changed:
                 _set_cookie(response, secret, get_max_age())
         elif identity is not None:
             # Valid cookie but no logged-in session → logout just
@@ -154,6 +159,8 @@ def install_sso_gate(
     refresh_after_seconds: int = 60,
     login_endpoints: Iterable[str] = ("auth.login", "auth.login_guest"),
     logout_endpoint: str = "auth.logout",
+    allow_guest: bool = False,
+    guest_denied: Callable[[], object] | None = None,
 ) -> None:
     """Wire a managed subapp as an SSO consumer.
 
@@ -162,6 +169,14 @@ def install_sso_gate(
     redirects reuse its scheme and port but swap in the hostname the
     browser actually used, so the same build works on localhost, a
     LAN IP or a DNS name.
+
+    `allow_guest` (v1.8): whether a guest of the Central gets in. Off by
+    default, so an app that has not decided what a guest may see keeps
+    them out. A guest that is kept out gets `guest_denied()` — by default a
+    plain 403. Whatever the app lets a guest see, it decides itself, with
+    `session["is_guest"]`; declare the same answer as `guest_access` in
+    `--info` and `/version`, so the Central only offers the app to guests
+    when it lets them in.
     """
     get_max_age = _as_getter(max_age_seconds)
     public = frozenset(public_endpoints)
@@ -202,6 +217,14 @@ def install_sso_gate(
             return redirect(f"{_central_base()}/sso/logout")
 
         if identity is not None:
+            if identity.get("is_guest") and not allow_guest:
+                _clear_identity()
+                if _is_public(endpoint, public):
+                    return None
+                if guest_denied is not None:
+                    return guest_denied()
+                return ("This application is not available to guests.", 403,
+                        {"Content-Type": "text/plain; charset=utf-8"})
             _sync_session(identity)
             if endpoint in login_eps:
                 # Already signed in — let the app's own login route
@@ -228,7 +251,7 @@ def install_sso_gate(
         # in: a request that clears it (logout, a view dropping the
         # identity) must not get a fresh cookie — and `_set_cookie`
         # reads `session["user_id"]`, so it would raise besides.
-        if not session.get("user_id") or session.get("is_guest"):
+        if not session.get("user_id"):
             return response
         # Keep the sliding window moving while the user works in
         # this app. Cookies are host-scoped (ports ignored), so

@@ -221,11 +221,41 @@ no `.spec` change is needed. `normalize_location` never raises and drops
 anything that is not a letter, a digit or one of ` -./()#+,_`;
 `is_valid_location` is the validator the Central puts on its setting.
 
-## Contract summary (v1.7)
+## Guest access (v1.8)
+
+The Central's login offers **Access as guest**: no password, a session with
+role `guest`. Since 1.8 that guest travels by SSO like any user — the token
+carries `"g": true` and never admin — and **each app decides** whether it
+lets one in and what a guest sees there. Nothing is blocked by default rule
+beyond that: an app that lets guests in is responsible for every route a
+guest can reach.
+
+- **Keeping them out is the default.** `install_sso_gate(...,
+  allow_guest=False)` answers a guest with a plain 403 (or with
+  `guest_denied()`), public endpoints excepted. An app that upgrades the
+  contract without deciding stays closed.
+- **Letting them in**: `allow_guest=True`. The session then says
+  `is_guest=True`, `role="guest"`, `is_admin=False`; what a guest may see
+  is the app's own business, decided from those keys.
+- **Declare it** with the same value in `--info` and `/version`:
+  `handle_preboot_flags(..., guest_access=True)` and
+  `create_health_blueprint(..., guest_access=True)`. The Central shows a
+  guest only the apps whose `/version` says `true`, and its proxy answers
+  403 to the rest — which is what keeps a guest out of an app older than
+  1.8, which would take the guest for one more user.
+
+```python
+install_sso_gate(app, ..., allow_guest=True)
+create_health_blueprint(..., guest_access=True)
+handle_preboot_flags(args, ..., guest_access=True)
+```
+
+## Contract summary (v1.8)
 
 - **Endpoints**: `GET /health` → `{status, version, uptime_seconds, db}`;
   `GET /version` → `{app, version, built, contract, display_name,
-  description}` plus `descriptions` when the app publishes one (v1.6);
+  description}` plus `descriptions` when the app publishes one (v1.6)
+  and `guest_access` when it declares it (v1.8);
   `GET /icon` → PNG; `POST /shutdown` (Bearer
   `CONTER_SHUTDOWN_TOKEN`) → clean exit.
 - **Preboot**: `--version` and `--info` print and exit without booting

@@ -18,11 +18,18 @@ def _serializer(secret: str) -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(secret, salt=_SALT)
 
 
-def issue_token(secret: str, *, username: str, role: str, is_admin: bool) -> str:
-    """Sign an identity payload. The timestamp is added by itsdangerous."""
-    return _serializer(secret).dumps(
-        {"u": username, "r": role, "a": bool(is_admin)}
-    )
+def issue_token(secret: str, *, username: str, role: str, is_admin: bool,
+                is_guest: bool = False) -> str:
+    """Sign an identity payload. The timestamp is added by itsdangerous.
+
+    A guest (v1.8) is marked with `"g": true` and never carries admin; the
+    key is absent for everyone else, so the payload of a real user is
+    byte-for-byte what it was before.
+    """
+    payload = {"u": username, "r": role, "a": bool(is_admin) and not is_guest}
+    if is_guest:
+        payload["g"] = True
+    return _serializer(secret).dumps(payload)
 
 
 def validate_token(secret: str, token: str, *, max_age_seconds: int) -> dict | None:
@@ -46,9 +53,13 @@ def validate_token(secret: str, token: str, *, max_age_seconds: int) -> dict | N
     from datetime import datetime, timezone
 
     age = (datetime.now(timezone.utc) - timestamp).total_seconds()
+    is_guest = payload.get("g") is True
     return {
         "username": payload["u"],
-        "role": payload.get("r", "operator"),
-        "is_admin": bool(payload.get("a")),
+        # A guest is a guest whatever else the payload says: no role to
+        # resolve permissions from, and never an admin.
+        "role": "guest" if is_guest else payload.get("r", "operator"),
+        "is_admin": bool(payload.get("a")) and not is_guest,
+        "is_guest": is_guest,
         "age_seconds": max(0.0, age),
     }

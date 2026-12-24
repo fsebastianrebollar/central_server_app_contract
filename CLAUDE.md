@@ -24,7 +24,7 @@ belongs in `control_foundation`.
 **GitHub**: https://github.com/fsebastianrebollar/central_server_app_contract
 **Python package name**: `central-server-app-contract`
 **Import root**: `central_server_app_contract`
-**Version**: `0.7.1` · contract version: **1.7**
+**Version**: `0.8.0` · contract version: **1.8**
 
 The name was `central-server-app-foundation` up to v0.2.0; v0.3.0 renamed
 it (repo, distribution and import root) to match what the package
@@ -74,6 +74,13 @@ controlcore            actor runtime (FWObject/ObjectManager)
   folded to `-`; malformed entries are dropped rather than raising,
   because this metadata must never break service registration.
   Exported from `contract` so the Central normalizes identically.
+- `sso/` — the SSO cookie: issuer (`install_sso_central`) and gate
+  (`install_sso_gate`). Since contract 1.8 a guest of the Central travels
+  too (`"g": true` in the token, never admin) and the gate keeps guests out
+  unless the app passes `allow_guest=True`; the app declares the same as
+  `guest_access` in `--info` and `/version`, which is what the Central reads
+  to offer it to guests. There is deliberately no generic read-only rule
+  for guests: each app decides what a guest sees, and its tests prove it.
 - `location.py` — the plant's location name (contract 1.7):
   `CONTER_LOCATION` env var (not a flag: a pre-1.7 app would die on an
   unknown flag), `normalize_location` / `is_valid_location`, and

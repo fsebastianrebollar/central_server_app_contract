@@ -197,6 +197,7 @@ def handle_preboot_flags(
     description: str,
     contract_version: str,
     descriptions: dict[str, str] | None = None,
+    guest_access: bool | None = None,
 ) -> None:
     """Short-circuit `--version` / `--info` before the app imports Flask.
 
@@ -209,6 +210,10 @@ def handle_preboot_flags(
     published as `descriptions`; omitted, the payload is byte-for-byte
     what it was before. Pass the same map to `create_health_blueprint`
     as `app_descriptions`, or `--info` and `/version` disagree.
+
+    `guest_access` (v1.8, optional) says whether a guest of the Central may
+    open this app: the same value as `install_sso_gate(allow_guest=...)`.
+    Omitted, the key is absent and the Central keeps guests out.
     """
     if getattr(args, "version", False):
         print(get_version())
@@ -224,6 +229,8 @@ def handle_preboot_flags(
         }
         if descriptions is not None:
             payload["descriptions"] = normalize_descriptions(descriptions)
+        if guest_access is not None:
+            payload["guest_access"] = bool(guest_access)
         print(json.dumps(payload))
         sys.exit(0)
 
