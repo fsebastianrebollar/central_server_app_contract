@@ -39,6 +39,7 @@ apps consume both packages, each for what it owns.
 | `sso` | The `conter_sso` signed cookie: `install_sso_central` (issuer, on the Central) and `install_sso_gate` (subapps), sliding expiry, global logout via `GET /sso/logout`. |
 | `license` | Node licence (v1.5): the Central serves the signed `.lic` over `/api/license/v1/current`; each subapp validates it itself with `CentralLicenseGate`. |
 | `link` | Station link: a bench pairs once with a code from the Central and from then on keeps a signed copy of the Central's users, synced periodically and used offline. |
+| `internal` | Internal API (contract v1.9): the services of one Central call each other under `/internal/v1`, over loopback, with no tokens — the Central hands out the plant's secret and the contract signs and checks every call. |
 
 ## Wiring in a `control_foundation` app
 
@@ -299,7 +300,88 @@ only the two ends know. The key lives in `state_path` (mode 600): anyone
 who can read that file can read the users' hashes from the Central until
 the station is removed there.
 
-## Contract summary (v1.8)
+## Internal API (v1.9)
+
+How the services of one Central talk to each other. **Private and separate
+from the public API**: the public one is `/api/v<N>`, for applications
+outside, with a token per app; this one is `/internal/v1`, only between
+the services the Central launched, and with nothing to create or copy.
+
+**The callee** declares routes on an `InternalBlueprint` and installs it in
+`pre_login_guard`, **before** the SSO gate:
+
+```python
+from central_server_app_contract import internal
+
+stats = internal.InternalBlueprint("stats", __name__)   # /internal/v1/stats/…
+
+@stats.route("/last-tests")
+def last_tests():
+    n = int(request.args.get("n", 10))
+    return {"tests": ..., "asked_by": internal.caller()}
+
+def gate(app):
+    internal.install_internal_api(app, stats)    # first
+    install_sso_gate(app, ...)                   # then the people
+```
+
+**The caller** names the service and the path, relative to `/internal/v1`:
+
+```python
+r = internal.get("conter-stats", "/stats/last-tests", params={"n": 10})
+if r.ok:
+    tests = r.json()["tests"]
+
+internal.post("ini-configurator", "/files/reload", json={"file": "x.ini"})
+internal.services()                 # the Central's services and their state
+internal.catalog("conter-stats")    # its internal routes
+internal.get(internal.CENTRAL, "/central/services")   # the Central is one too
+```
+
+What makes it safe without tokens:
+
+- **The Central gives every service it launches three variables**:
+  `CONTER_INTERNAL_SECRET` (one per plant), `CONTER_INTERNAL_URL` (the
+  Central, on loopback) and `CONTER_SERVICE_NAME`. By environment, not by
+  flag: an app that predates 1.9 ignores them, and the secret is in no
+  one's command line.
+- **Every call carries `X-Conter-Internal`**, an HMAC-SHA256 over caller,
+  method, path, query, time, nonce and body hash. More than five minutes
+  off, a nonce already seen, or any part changed — refused.
+- **Anything that does not sign is a 404**, not a 401: from outside the
+  internal API does not exist. Nor does a call that is not from this
+  machine — and the Central's proxy never forwards
+  `/services/<n>/internal/…`, whatever the path looks like.
+- **People never reach it.** The guard answers the call itself, so the
+  login guard and the SSO gate never see it, and an `InternalBlueprint`
+  refuses on its own anything the guard did not pass — even mounted by
+  hand. A user session is not a signature.
+- **No secret, no internal API**: launched by hand or by an older Central,
+  `install_internal_api` registers nothing and returns `False`.
+
+What the caller gets:
+
+- a `Response` (`status`, `ok`, `json()`, `text`, `headers`) for any HTTP
+  answer, errors included — a 404 or a 500 from the other service is an
+  answer, not an exception. Unknown routes and wrong methods answer in
+  JSON;
+- `ServiceUnavailable` when the service is unknown, stopped, or does not
+  answer, fast (5 s timeout by default). The directory is kept 30 s; a
+  refused connection (the port moved) reads it again and retries once, and
+  a service the cached copy calls stopped is looked up again — at most
+  every 2 s — so one that is back is seen at once;
+- `InternalError` (the base) when this service has no internal API at all.
+
+The trust model, said plainly: **every service of a Central trusts every
+other one**. There is one secret per plant, so any of them can call any
+internal route and could claim to be another; `internal.caller()` is for
+logs and decisions, not proof against a sibling. Whoever can read a
+service's environment on the server — an administrator of that machine —
+has the secret, as with the SSO secret. The calls go over loopback, to the
+port the Central gave the service, without the proxy and without TLS
+verification (every app ships the same self-signed pair).
+
+## Contract summary (v1.9)
 
 - **Endpoints**: `GET /health` → `{status, version, uptime_seconds, db}`;
   `GET /version` → `{app, version, built, contract, display_name,
@@ -311,7 +393,11 @@ the station is removed there.
   Flask or touching the DB.
 - **Env**: `CONTER_DATA_DIR`, `CONTER_SHUTDOWN_TOKEN`,
   `CONTER_URL_PREFIX`, `CONTER_AUTH_URL`, `CONTER_AUTH_KEY`,
-  `CONTER_SSO_SECRET`, `CONTER_LOCATION` (v1.7), `LOG_LEVEL`.
+  `CONTER_SSO_SECRET`, `CONTER_LOCATION` (v1.7), `CONTER_INTERNAL_SECRET`,
+  `CONTER_INTERNAL_URL` and `CONTER_SERVICE_NAME` (v1.9), `LOG_LEVEL`.
+- **Internal API** (v1.9): `/internal/v1/…` between the services of one
+  Central, signed with the plant's secret, never through the proxy. See
+  *Internal API* above.
 - **Log level**: precedence is flag > `CONTER_LOG_LEVEL` > `LOG_LEVEL`,
   and the canonical tuple is exported as
   `contract.LOG_LEVEL_ENV_VARS` — pass it to the chassis instead of

@@ -24,7 +24,7 @@ belongs in `control_foundation`.
 **GitHub**: https://github.com/fsebastianrebollar/central_server_app_contract
 **Python package name**: `central-server-app-contract`
 **Import root**: `central_server_app_contract`
-**Version**: `0.9.0` · contract version: **1.8** (0.9.0 added `link` and relative SSO redirects behind the proxy; nothing changed between the Central and its subapps, so the contract number stayed)
+**Version**: `0.10.0` · contract version: **1.9** (0.10.0 added `internal`, the API between the services of one Central: new env vars from the Central, so the contract number moved; 0.9.0 added `link` and relative SSO redirects behind the proxy without moving it)
 
 The name was `central-server-app-foundation` up to v0.2.0; v0.3.0 renamed
 it (repo, distribution and import root) to match what the package
@@ -131,6 +131,23 @@ controlcore            actor runtime (FWObject/ObjectManager)
   side is in the Central (`/api/link/v1`). The store it writes to is
   the chassis' `UserStore` (`replace_users`, `set_managed`): see README,
   *Station link*.
+- `internal/` — the internal API (contract 1.9): the services of one
+  Central call each other under `/internal/v1`, over loopback, with no
+  tokens. `protocol.py` is the signed header (`X-Conter-Internal`: HMAC
+  over caller, method, path, query, time, nonce and body hash; 300 s skew,
+  nonces remembered) and the three env vars the Central passes
+  (`CONTER_INTERNAL_SECRET`, `CONTER_INTERNAL_URL`, `CONTER_SERVICE_NAME`);
+  `server.py` has `InternalBlueprint` and `install_internal_api`, which
+  goes in `pre_login_guard` and **answers the call itself** — the login
+  guard and the SSO gate never see it, anything unsigned or not from
+  loopback is a 404, and no secret means nothing is registered;
+  `client.py` finds the service in the Central's directory
+  (`/internal/v1/central/services`, cached 30 s, re-read when a port
+  refuses or a cached "stopped" may be stale) and returns a `Response`,
+  raising `ServiceUnavailable` only when nobody can answer. One secret per
+  plant on purpose: every service of a Central trusts every other one. The
+  Central's side (the secret, the directory, the proxy that never forwards
+  `/internal`) is in the Central. See README, *Internal API*.
 - `license/client.py` — `LicenseClient`: fetches the signed `.lic`
   from the Central's `GET /api/license/v1/current` (Bearer service
   key); `LicenseUnavailable` when the Central doesn't answer.
