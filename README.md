@@ -300,6 +300,28 @@ only the two ends know. The key lives in `state_path` (mode 600): anyone
 who can read that file can read the users' hashes from the Central until
 the station is removed there.
 
+### Calling a service of the Central from a station
+
+A linked station can also talk to the Central's services. It is always the
+station that calls — the Central never needs to reach a bench:
+
+```python
+from central_server_app_contract.link import LinkError, ServiceMissing, StationChannel
+
+channel = StationChannel(data_dir / "central_link.json")
+if channel.linked:
+    r = channel.request("ini-configurator", "POST", "poll", json={"type": "vision"})
+```
+
+That is `POST /api/link/v1/services/ini-configurator/poll`, signed with the
+station's key **including the body**, and the answer is accepted only if the
+Central signed it for this very request. The Central hands it to the
+service's internal route `/internal/v1/stations/poll` adding who calls
+(`?station=<client_id>&name=…`): a service opens itself to stations by
+installing an `InternalBlueprint("stations")`, and nothing else of it is
+reachable. `ServiceMissing` (a `LinkError`) means the service is not there
+or offers nothing to stations: ask again later, not soon.
+
 ## Internal API (v1.9)
 
 How the services of one Central talk to each other. **Private and separate

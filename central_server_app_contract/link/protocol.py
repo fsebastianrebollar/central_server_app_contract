@@ -14,6 +14,18 @@ from the Central. Two calls:
     ``200 {"version", "central", "users": [{username, password_hash,
     role}]}`` or ``304`` when ``If-None-Match`` already names the version.
 
+``ANY /api/link/v1/services/<service>/<path>`` — signed both ways
+    The Central hands the call to one of its services (``ini-configurator``,
+    say) and its answer back, saying which station it comes from. The
+    station always starts the conversation: the Central never has to reach
+    a bench, which may be behind a firewall, asleep or in window mode.
+    Only the routes a service offers to stations are reachable: its
+    internal ``/stations/…`` ones (``internal``, contract 1.9). No query
+    string —it would not be signed— and plain characters in the path; what
+    has to be said goes in the body, which the signature covers. A service
+    that is not there, or has nothing for stations, is ``503 {"missing":
+    true, "error"}``.
+
 Why it is shaped like this:
 
 - **The password never travels, and does not need to.** The Central and a
@@ -40,12 +52,19 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import secrets
 from typing import Any, Iterable
 
 API_PREFIX = "/api/link/v1"
 PAIR_PATH = f"{API_PREFIX}/pair"
 USERS_PATH = f"{API_PREFIX}/users"
+SERVICES_PREFIX = f"{API_PREFIX}/services"
+
+_SERVICE_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+# The signature covers the path as text: with nothing to escape there is only
+# one way to write it, whatever proxy or server reads it on the way.
+_PATH_RE = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*")
 
 PAIRING_CODE_TTL = 600
 CLOCK_SKEW_SECONDS = 300
@@ -88,10 +107,26 @@ def _mac(key: str, *parts: str | bytes) -> str:
     return hmac.new(bytes.fromhex(key), msg, hashlib.sha256).hexdigest()
 
 
+def service_path(service: str, path: str) -> str:
+    """The path of a service's route for stations: ``("ini-configurator",
+    "poll")`` → ``/api/link/v1/services/ini-configurator/poll``."""
+    path = str(path or "").strip("/")
+    if not _SERVICE_RE.fullmatch(str(service or "")):
+        raise ValueError(f"not a service name: {service!r}")
+    if not _PATH_RE.fullmatch(path) or ".." in path.split("/"):
+        raise ValueError(f"not a path for a service: {path!r}")
+    return f"{SERVICES_PREFIX}/{service}/{path}"
+
+
 def sign_request(key: str, method: str, path: str, ts: int | str,
-                 nonce: str, if_none_match: str = "") -> str:
-    return _mac(key, "req", method.upper(), path, str(ts), nonce,
-                if_none_match or "")
+                 nonce: str, if_none_match: str = "",
+                 body: bytes = b"") -> str:
+    """The signature covers the body when there is one. Without it the
+    result is the one of contract 1.8, so both ends can be of either."""
+    parts = ["req", method.upper(), path, str(ts), nonce, if_none_match or ""]
+    if body:
+        parts.append(hashlib.sha256(body).hexdigest())
+    return _mac(key, *parts)
 
 
 def sign_response(key: str, nonce: str, status: int, etag: str,
@@ -125,7 +160,7 @@ def etag(version: str) -> str:
 __all__ = [
     "API_PREFIX", "CLOCK_SKEW_SECONDS", "CODE_ALPHABET", "H_CLIENT",
     "H_NONCE", "H_SIGNATURE", "H_TIME", "PAIRING_CODE_TTL", "PAIR_PATH",
-    "USERS_PATH", "canonical_users", "etag", "new_client_id", "new_key",
+    "SERVICES_PREFIX", "USERS_PATH", "canonical_users", "etag", "new_client_id", "new_key",
     "new_nonce", "new_pairing_code", "normalize_code", "same",
-    "sign_request", "sign_response", "users_version",
+    "service_path", "sign_request", "sign_response", "users_version",
 ]

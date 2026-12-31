@@ -24,6 +24,8 @@ from werkzeug.serving import make_server
 from central_server_app_contract.link import (
     LinkError,
     LinkSync,
+    ServiceMissing,
+    StationChannel,
     load_state,
     pair,
     sync,
@@ -74,6 +76,8 @@ class Central:
         self.replay = None  # a recorded (status, headers, body) to send
         self.app = self._make_app()
         self.hits: list[int] = []
+        self.calls: list[tuple] = []
+        self.answer = (200, b'{"ok": true}')
 
     def _make_app(self):
         app = Flask(__name__)
@@ -124,6 +128,29 @@ class Central:
             self.hits.append(200)
             return body, 200, {"ETag": tag, P.H_SIGNATURE: sig,
                                "Content-Type": "application/json"}
+
+        @app.route(P.SERVICES_PREFIX + "/<service>/<path:path>",
+                   methods=["GET", "POST", "PUT"])
+        def service_(service, path):
+            now = int(time.time()) + self.clock
+            key = self.clients.get(request.headers.get(P.H_CLIENT, ""))
+            if key is None:
+                return jsonify({"error": "unknown station"}), 401
+            ts, nonce = int(request.headers[P.H_TIME]), request.headers[P.H_NONCE]
+            if abs(now - ts) > P.CLOCK_SKEW_SECONDS:
+                return jsonify({"error": "clock", "server_time": now}), 401
+            body = request.get_data()
+            if not P.same(request.headers[P.H_SIGNATURE],
+                          P.sign_request(key, request.method, request.path, ts,
+                                         nonce, "", body)):
+                return jsonify({"error": "bad signature"}), 401
+            self.calls.append((service, request.method, path, body,
+                               request.headers.get("Content-Type", "")))
+            status, out = self.answer
+            sig = P.sign_response(key, nonce, status, "", out)
+            if self.tamper:
+                out = self.tamper(out)
+            return out, status, {P.H_SIGNATURE: sig}
 
         @app.post(P.API_PREFIX + "/unlink")
         def unlink_():
@@ -363,3 +390,103 @@ class TestBlueprint:
         r = c.post("/api/central-link/pair",
                    json={"url": central.url, "code": "ZZZZ-ZZZZ", "name": "B"})
         assert r.status_code == 400 and "expired" in r.get_json()["error"]
+
+
+# ---- the Central's services ------------------------------------------------
+
+def test_the_signature_covers_the_body_and_is_the_old_one_without_it():
+    key = P.new_key()
+    args = (key, "POST", "/x", 1, "n" * 32)
+    assert P.sign_request(*args) == P._mac(key, "req", "POST", "/x", "1",
+                                           "n" * 32, "")
+    assert P.sign_request(*args, body=b"") == P.sign_request(*args)
+    assert len({P.sign_request(*args), P.sign_request(*args, body=b"a"),
+                P.sign_request(*args, body=b"b")}) == 3
+
+
+@pytest.mark.parametrize("service,path", [
+    ("ini-configurator", "../x"), ("ini-configurator", "a b"),
+    ("ini-configurator", "a?b=1"), ("ini-configurator", ""),
+    ("ini-configurator", "a//b"), ("a/b", "x"), ("", "x"), ("INI", "x"),
+])
+def test_paths_that_could_be_read_two_ways_are_refused(service, path):
+    with pytest.raises(ValueError):
+        P.service_path(service, path)
+
+
+def _channel(central, tmp_path):
+    pair(central.url, central.code, "Bench 3", state_path=tmp_path / "link.json")
+    return StationChannel(tmp_path / "link.json", timeout=5)
+
+
+def test_a_station_calls_a_service(central, tmp_path):
+    ch = _channel(central, tmp_path)
+    assert ch.linked
+    assert ch.request("ini-configurator", "POST", "poll",
+                      json={"type": "vision"}).json() == {"ok": True}
+    ch.request("ini-configurator", "PUT", "blob/ab12/0", data=b"\x00\xff")
+    central.answer = (200, b"\x01\x02")
+    assert ch.request("ini-configurator", "GET", "blob/ab12/0").body == b"\x01\x02"
+    assert [(c[1], c[2], c[3], c[4]) for c in central.calls] == [
+        ("POST", "poll", b'{"type": "vision"}', "application/json"),
+        ("PUT", "blob/ab12/0", b"\x00\xff", "application/octet-stream"),
+        ("GET", "blob/ab12/0", b"", "")]
+
+
+def test_an_error_of_the_service_comes_back_with_its_status(central, tmp_path):
+    ch = _channel(central, tmp_path)
+    central.answer = (409, b'{"error": "busy"}')
+    r = ch.request("ini-configurator", "POST", "poll", json={})
+    assert (r.status, r.json()["error"]) == (409, "busy")
+
+
+def test_a_service_that_is_not_there_is_said_apart(central, tmp_path):
+    ch = _channel(central, tmp_path)
+    central.answer = (503, b'{"error": "stopped", "missing": true}')
+    with pytest.raises(ServiceMissing, match="stopped"):
+        ch.request("ini-configurator", "POST", "poll", json={})
+
+
+def test_an_answer_the_central_did_not_sign_is_an_error(central, tmp_path):
+    ch = _channel(central, tmp_path)
+    central.tamper = lambda body: body.replace(b"true", b"false")
+    with pytest.raises(LinkError, match="not signed"):
+        ch.request("ini-configurator", "POST", "poll", json={})
+
+
+def test_a_station_removed_in_the_central_is_told(central, tmp_path):
+    ch = _channel(central, tmp_path)
+    central.clients.clear()
+    with pytest.raises(LinkError, match="unlinked there"):
+        ch.request("ini-configurator", "POST", "poll", json={})
+
+
+def test_the_clock_is_corrected_in_memory_only(central, tmp_path):
+    ch = _channel(central, tmp_path)
+    before = (tmp_path / "link.json").read_bytes()
+    central.clock = 4000
+    for _ in range(2):
+        assert ch.request("ini-configurator", "POST", "poll", json={}).status == 200
+    assert (tmp_path / "link.json").read_bytes() == before
+    assert abs(ch._offsets[load_state(tmp_path / "link.json").client_id] - 4000) < 5
+
+
+def test_without_a_link_there_is_no_channel(tmp_path):
+    ch = StationChannel(tmp_path / "link.json")
+    assert not ch.linked
+    with pytest.raises(LinkError, match="not linked"):
+        ch.request("ini-configurator", "GET", "x")
+    (tmp_path / "link.json").write_text("{broken")
+    assert not ch.linked
+
+
+def test_an_older_central_offers_nothing(central, tmp_path):
+    ch = _channel(central, tmp_path)
+    with pytest.raises(ServiceMissing):
+        # Its 404 carries no signature: the route is not even there.
+        P_old = P.SERVICES_PREFIX
+        try:
+            P.SERVICES_PREFIX = "/api/link/v1/nothing"
+            ch.request("ini-configurator", "GET", "x")
+        finally:
+            P.SERVICES_PREFIX = P_old

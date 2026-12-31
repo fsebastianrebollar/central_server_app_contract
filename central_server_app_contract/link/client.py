@@ -115,9 +115,10 @@ class _Reply:
 
     def json(self) -> dict:
         try:
-            return json.loads(self.body or b"{}")
+            data = json.loads(self.body or b"{}")
         except ValueError:
             return {}
+        return data if isinstance(data, dict) else {}
 
 
 def _context(verify_tls: bool) -> ssl.SSLContext:
@@ -204,19 +205,48 @@ class SyncResult:
     error: str = ""
 
 
-def _signed_get(state: LinkState, inm: str, timeout: float,
-                verify_tls: bool) -> tuple[_Reply, str]:
+def _signed_once(state: LinkState, method: str, path: str, inm: str,
+                 body: bytes, content_type: str, timeout: float,
+                 verify_tls: bool) -> tuple[_Reply, str]:
     ts = int(time.time()) + int(state.time_offset or 0)
     nonce = P.new_nonce()
     headers = {
         P.H_CLIENT: state.client_id, P.H_TIME: str(ts), P.H_NONCE: nonce,
-        P.H_SIGNATURE: P.sign_request(state.key, "GET", P.USERS_PATH, ts,
-                                      nonce, inm),
+        P.H_SIGNATURE: P.sign_request(state.key, method, path, ts, nonce, inm,
+                                      body),
     }
     if inm:
         headers["If-None-Match"] = inm
-    return _call(state.central_url + P.USERS_PATH, headers=headers,
+    if body:
+        headers["Content-Type"] = content_type
+    return _call(state.central_url + path, method=method, headers=headers,
+                 body=body if method != "GET" else None,
                  timeout=timeout, verify_tls=verify_tls), nonce
+
+
+def _signed(state: LinkState, method: str, path: str, *, inm: str = "",
+            body: bytes = b"", content_type: str = "application/json",
+            timeout: float = 10.0,
+            verify_tls: bool = False) -> tuple[_Reply, str]:
+    """A signed call; a clock that is off is corrected once with the
+    Central's time (kept in ``state.time_offset``: the caller saves it)."""
+    reply, nonce = _signed_once(state, method, path, inm, body, content_type,
+                                timeout, verify_tls)
+    if reply.status == 401 and reply.json().get("error") == "clock":
+        server_time = int(reply.json().get("server_time") or 0)
+        if server_time:
+            state.time_offset = server_time - int(time.time())
+            logger.warning("this station's clock is %+d s off the Central's",
+                           -state.time_offset)
+            reply, nonce = _signed_once(state, method, path, inm, body,
+                                        content_type, timeout, verify_tls)
+    return reply, nonce
+
+
+def _is_from_central(state: LinkState, reply: _Reply, nonce: str) -> bool:
+    want = P.sign_response(state.key, nonce, reply.status,
+                           reply.headers.get("etag", ""), reply.body)
+    return P.same(reply.headers.get(P.H_SIGNATURE.lower(), ""), want)
 
 
 def sync(state_path: str | os.PathLike, store, *, timeout: float = 10.0,
@@ -247,14 +277,8 @@ def _sync(state: LinkState, store, timeout: float,
     # A version only counts while the store still holds that copy: a
     # station whose database was replaced, or unlinked by hand, gets it all.
     inm = P.etag(state.version) if state.version and store.managed_by else ""
-    reply, nonce = _signed_get(state, inm, timeout, verify_tls)
-    if reply.status == 401 and reply.json().get("error") == "clock":
-        server_time = int(reply.json().get("server_time") or 0)
-        if server_time:
-            state.time_offset = server_time - int(time.time())
-            logger.warning("this station's clock is %+d s off the Central's",
-                           -state.time_offset)
-            reply, nonce = _signed_get(state, inm, timeout, verify_tls)
+    reply, nonce = _signed(state, "GET", P.USERS_PATH, inm=inm,
+                           timeout=timeout, verify_tls=verify_tls)
 
     if reply.status not in (200, 304):
         msg = reply.json().get("error") or f"HTTP {reply.status}"
@@ -263,8 +287,7 @@ def _sync(state: LinkState, store, timeout: float,
         return SyncResult(False, error=msg)
 
     tag = reply.headers.get("etag", "")
-    want = P.sign_response(state.key, nonce, reply.status, tag, reply.body)
-    if not P.same(reply.headers.get(P.H_SIGNATURE.lower(), ""), want):
+    if not _is_from_central(state, reply, nonce):
         return SyncResult(False, error="the answer is not signed by the "
                                        "Central this station paired with")
     if reply.status == 304:
@@ -319,6 +342,94 @@ def unlink(state_path: str | os.PathLike, store=None, *,
     if store is not None:
         store.set_managed(None)
     return told
+
+
+# ---- the Central's services -------------------------------------------------
+
+class ServiceMissing(LinkError):
+    """The Central answered that the service is not there, or offers
+    nothing to stations (an older Central included). Asking again soon is
+    pointless."""
+
+
+class StationChannel:
+    """Calls to the Central's services in the name of this station.
+
+    ::
+
+        channel = StationChannel(state_path)
+        if channel.linked:
+            r = channel.request("ini-configurator", "POST", "poll",
+                                json={"type": "vision"})
+            if r.status == 200:
+                r.json()
+
+    Reads the link's state file and never writes it: ``LinkSync`` is its
+    only writer, and a clock correction learnt here lives in memory. An
+    answer that the Central did not sign is an error whatever it says.
+    An HTTP error of the service (400, 404, 409…) is not an exception: it
+    comes back with its status.
+    """
+
+    def __init__(self, state_path: str | os.PathLike, *,
+                 timeout: float = 10.0, verify_tls: bool = False) -> None:
+        self.state_path = Path(state_path)
+        self.timeout = timeout
+        self.verify_tls = verify_tls
+        self._offsets: dict[str, int] = {}
+
+    def _state(self) -> LinkState | None:
+        try:
+            return load_state(self.state_path)
+        except (OSError, ValueError, TypeError):
+            return None
+
+    @property
+    def linked(self) -> bool:
+        return self._state() is not None
+
+    def request(self, service: str, method: str, path: str, *, json=None,
+                data: bytes | None = None,
+                timeout: float | None = None) -> _Reply:
+        if json is not None and data is not None:
+            raise ValueError("json= or data=, not both")
+        state = self._state()
+        if state is None:
+            raise LinkError("not linked")
+        if state.client_id in self._offsets:
+            state.time_offset = self._offsets[state.client_id]
+        body = data or b""
+        kind = "application/octet-stream"
+        if json is not None:
+            body, kind = _dumps(json), "application/json"
+        method = method.upper()
+        if method == "GET" and body:
+            raise ValueError("a GET has no body")
+        full = P.service_path(service, path)
+        reply, nonce = _signed(state, method, full, body=body,
+                               content_type=kind,
+                               timeout=timeout or self.timeout,
+                               verify_tls=self.verify_tls)
+        self._offsets = {state.client_id: int(state.time_offset or 0)}
+        if not _is_from_central(state, reply, nonce):
+            if reply.status in (401, 403):
+                msg = reply.json().get("error") or f"HTTP {reply.status}"
+                raise LinkError(f"the Central refuses this station ({msg}): "
+                                "unlinked there?")
+            if reply.status == 404:
+                # A Central older than this route: nobody signs its 404.
+                raise ServiceMissing("the Central does not offer its services "
+                                     "to stations")
+            raise LinkError(f"the answer (HTTP {reply.status}) is not signed "
+                            "by the Central this station paired with")
+        if reply.status == 503 and reply.json().get("missing"):
+            raise ServiceMissing(reply.json().get("error")
+                                 or f"{service} is not there")
+        return reply
+
+
+def _dumps(value) -> bytes:
+    return json.dumps(value).encode("utf-8")
 
 
 # ---- periodic ---------------------------------------------------------------
@@ -396,6 +507,6 @@ def start_link_sync(state_path, store, **kw) -> LinkSync:
 
 __all__ = [
     "DEFAULT_INTERVAL", "DEFAULT_RETRY", "LinkError", "LinkState",
-    "LinkSync", "SyncResult", "load_state", "pair", "save_state",
+    "LinkSync", "ServiceMissing", "StationChannel", "SyncResult", "load_state", "pair", "save_state",
     "start_link_sync", "sync", "unlink",
 ]
