@@ -387,3 +387,20 @@ def test_from_env_needs_the_three_variables(monkeypatch):
     internal.reset_default_client()
     assert internal.default_client().caller == "file-parser"
     internal.reset_default_client()
+
+
+def test_the_central_can_bring_its_own_directory():
+    """The Central calls its services without asking itself over HTTP."""
+    srv = make_server("127.0.0.1", 0, _callee(), threaded=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        c = internal.InternalClient(
+            central_url="http://127.0.0.1:1", secret=SECRET, caller=P.CENTRAL,
+            directory=lambda: [{"name": "conter-stats", "status": "running",
+                                "url": f"http://127.0.0.1:{srv.server_port}"},
+                               {"name": "off", "status": "stopped", "url": None}])
+        assert c.catalog("conter-stats")["service"] == "conter-stats"
+        with pytest.raises(internal.ServiceUnavailable):
+            c.get("off", "/x")
+    finally:
+        srv.shutdown()

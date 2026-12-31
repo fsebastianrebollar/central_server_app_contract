@@ -45,6 +45,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from urllib.parse import quote, urlencode
 
@@ -103,7 +104,10 @@ class InternalClient:
 
     def __init__(self, *, central_url: str, secret: str, caller: str,
                  timeout: float = DEFAULT_TIMEOUT,
-                 directory_ttl: float = DIRECTORY_TTL):
+                 directory_ttl: float = DIRECTORY_TTL,
+                 directory: Callable[[], Iterable[dict]] | None = None):
+        """``directory`` gives the services without asking the Central:
+        for the Central itself, which has them at hand."""
         if not central_url:
             raise InternalError("no Central address for the internal API")
         if not secret:
@@ -115,6 +119,7 @@ class InternalClient:
         self.timeout = timeout
         self._secret = secret
         self._ttl = directory_ttl
+        self._own_directory = directory
         self._lock = threading.Lock()
         self._directory: dict[str, dict] | None = None
         self._read_at = 0.0
@@ -139,6 +144,8 @@ class InternalClient:
                       key=lambda s: s["name"])
 
     def _read_directory(self, refresh: bool = False) -> dict[str, dict]:
+        if self._own_directory is not None:
+            return {e["name"]: e for e in self._own_directory()}
         with self._lock:
             fresh = (self._directory is not None
                      and time.monotonic() - self._read_at < self._ttl)
