@@ -23,7 +23,8 @@ that only makes sense inside a CONTER plant:
                         (CentralLicenseGate, LicenseClient)
 - link                — station link: a bench takes all its users from
                         the Central and keeps working offline on the
-                        last signed copy
+                        last signed copy; it can also call the services
+                        of the Central that offer something to stations
 - internal            — internal API (contract 1.9): the services of one
                         Central call each other under /internal/v1, signed
                         with the plant's secret, no tokens
@@ -32,4 +33,4 @@ The last full-chassis release is tagged ``v0.1.0``; apps that have not
 yet migrated to ``control_foundation`` must pin that tag.
 """
 
-__version__ = "0.10.0"
+__version__ = "0.11.0"
